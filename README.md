@@ -2,7 +2,7 @@
 
 A browser-based personal wallet, cash denomination counter, savings tracker, and live receipt calculator with local storage persistence and JSON backup/restore.
 
-**Live Tool:** https://YOUR-USERNAME.github.io/pocket-sum/
+**Live Tool:** https://zjaejae.github.io/pocket-sum/
 
 ---
 
