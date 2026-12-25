@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="PocketSum — Personal wallet, savings tracker, and receipt calculator.">
+  <title>PocketSum — Wallet & Savings Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="navbar">
+    <a class="brand" href="#" aria-label="PocketSum home">
+      <span class="brand-mark">PS</span>
+      <span>POCKET<span class="accent">SUM.</span></span>
+    </a>
+    <span class="nav-note">WALLET & SAVINGS <span class="dot"></span> LOCAL STORAGE</span>
+  </nav>
+
+  <main>
+    <section class="page-heading">
+      <p class="eyebrow"><span class="status-dot"></span> POCKETSUM / 002</p>
+      <h1>Track your <span>balance.</span></h1>
+      <p class="intro">Count cash by bills and coins, select cashless wallets, flag savings accounts out of your spendable total, and view everything on a live receipt.</p>
+    </section>
+
+    <section class="workspace" aria-label="Wallet and receipt workspace">
+      <!-- Left Panel: Add & Manage Accounts -->
+      <div class="panel controls-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="section-kicker">01 / ADD WALLET OR ACCOUNT</p>
+            <h2>Accounts<span class="accent">.</span></h2>
+          </div>
+          <span class="panel-index">PS — 002</span>
+        </div>
+
+        <form id="addAccountForm" class="add-form" novalidate>
+          <div class="field-grid">
+            <div class="field span-2">
+              <span>Account Type <small>CASH OR CASHLESS</small></span>
+              <div class="mode-switch" role="group" aria-label="Account type">
+                <button type="button" class="mode-btn active" data-type="cash">Cash (Bills & Coins)</button>
+                <button type="button" class="mode-btn" data-type="cashless">Cashless (E-Wallet)</button>
+              </div>
+            </div>
+
+            <!-- Cashless Controls -->
+            <div id="cashlessFields" class="span-2 hidden">
+              <div class="field-grid">
+                <label class="field">
+                  <span>E-Wallet / Account <small>SELECT</small></span>
+                  <select id="walletSelect">
+                    <option value="GCash">GCash</option>
+                    <option value="Maya">Maya</option>
+                    <option value="GoTyme">GoTyme</option>
+                    <option value="SeaBank">SeaBank</option>
+                    <option value="BDO">BDO</option>
+                    <option value="BPI">BPI</option>
+                    <option value="UnionBank">UnionBank</option>
+                    <option value="CIMB">CIMB</option>
+                    <option value="PayPal">PayPal</option>
+                    <option value="Other">Other (Custom Name)...</option>
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>Balance <small>PHP</small></span>
+                  <input id="cashlessBalance" type="number" step="0.01" inputmode="decimal" placeholder="0.00">
+                </label>
+
+                <label id="customNameField" class="field span-2 hidden">
+                  <span>Custom Wallet Name <small>OPTIONAL LABEL</small></span>
+                  <input id="customWalletName" type="text" placeholder="e.g., GrabPay, ShopeePay, Coins.ph">
+                </label>
+              </div>
+            </div>
+
+            <!-- Cash Denomination Controls -->
+            <div id="cashFields" class="span-2">
+              <label class="field">
+                <span>Cash Label <small>OPTIONAL</small></span>
+                <input id="cashLabel" type="text" placeholder="e.g., Coin Pouch, Pocket Cash">
+              </label>
+
+              <div class="denom-section">
+                <div class="denom-header">
+                  <span>Bills & Coins <small>₱1,000 TO 5¢</small></span>
+                  <button type="button" id="clearDenomsBtn" class="text-button">Clear counts</button>
+                </div>
+                <div id="denomGrid" class="denom-grid"></div>
+              </div>
+
+              <div class="computed-box">
+                <span>COMPUTED CASH TOTAL</span>
+                <strong id="computedCashTotal">₱0.00</strong>
+              </div>
+            </div>
+
+            <div class="field span-2">
+              <label class="savings-check-row">
+                <input id="newAccountSavings" type="checkbox">
+                <span>Mark as <strong>Savings</strong> (excludes from total)</span>
+              </label>
+            </div>
+          </div>
+
+          <button type="submit" class="copy-btn primary full-btn">+ Add to Receipt</button>
+          <p id="validation" class="validation" role="status" aria-live="polite"></p>
+        </form>
+
+        <!-- Quick Deposit / Withdrawal -->
+        <form id="txCalculatorForm" class="tx-box" novalidate>
+          <div class="tx-header">
+            <span>Quick Adjust <small>DEPOSIT OR WITHDRAW</small></span>
+          </div>
+
+          <div class="field-grid">
+            <label class="field">
+              <span>Target Account <small>WALLET</small></span>
+              <select id="txAccountSelect"></select>
+            </label>
+
+            <div class="field">
+              <span>Action <small>DIRECTION</small></span>
+              <div class="mode-switch" role="group" aria-label="Transaction action">
+                <button type="button" class="mode-btn active" data-action="deposit">Deposit (+)</button>
+                <button type="button" class="mode-btn" data-action="withdraw">Withdraw (−)</button>
+              </div>
+            </div>
+
+            <label class="field span-2">
+              <span>Transaction Name / Note <small>OPTIONAL</small></span>
+              <input id="txName" type="text" placeholder='e.g., "friend debt 1", "bought new headphones"'>
+            </label>
+
+            <!-- Cashless Transaction Amount -->
+            <div id="txCashlessFields" class="span-2 hidden">
+              <label class="field">
+                <span>Amount <small>PHP</small></span>
+                <input id="txAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+              </label>
+            </div>
+
+            <!-- Cash Transaction Denominations -->
+            <div id="txCashFields" class="span-2">
+              <div class="denom-section">
+                <div class="denom-header">
+                  <span>Bills & Coins <small>₱1,000 TO 5¢</small></span>
+                  <button type="button" id="clearTxDenomsBtn" class="text-button">Clear counts</button>
+                </div>
+                <div id="txDenomGrid" class="denom-grid"></div>
+              </div>
+
+              <div class="computed-box">
+                <span>ADJUSTMENT AMOUNT</span>
+                <strong id="computedTxTotal">₱0.00</strong>
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" id="applyTxBtn" class="copy-btn primary full-btn">Apply Deposit (+)</button>
+          <p id="txValidation" class="validation" role="status" aria-live="polite"></p>
+        </form>
+
+        <div class="divider"></div>
+
+        <div class="panel-heading list-heading">
+          <div>
+            <p class="section-kicker">02 / MANAGE ACCOUNTS</p>
+            <h2>Active wallets<span class="accent">.</span></h2>
+          </div>
+          <span class="live-label"><span class="live-dot"></span> <span id="accountCount">0</span> SAVED</span>
+        </div>
+
+        <div id="accountList" class="account-list"></div>
+
+        <!-- Edit Account Drawer -->
+        <form id="editAccountForm" class="edit-box hidden" novalidate>
+          <div class="tx-header">
+            <span>Edit Account <small id="editTargetLabel">WALLET</small></span>
+            <button type="button" id="cancelEditBtn" class="text-button">Cancel</button>
+          </div>
+
+          <div class="field-grid">
+            <label class="field">
+              <span>Account Name <small>LABEL</small></span>
+              <input id="editAccountName" type="text" placeholder="Wallet name">
+            </label>
+
+            <div class="field">
+              <span>Account Type <small>SWITCH</small></span>
+              <div class="mode-switch" role="group" aria-label="Edit account type">
+                <button type="button" class="mode-btn" data-edit-type="cash">Cash</button>
+                <button type="button" class="mode-btn" data-edit-type="cashless">Cashless</button>
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" class="copy-btn primary full-btn">Save Changes</button>
+          <p id="editValidation" class="validation" role="status" aria-live="polite"></p>
+        </form>
+
+        <div class="backup-bar">
+          <button type="button" id="exportJsonBtn" class="copy-btn backup-btn">Export JSON</button>
+          <button type="button" id="importJsonBtn" class="copy-btn backup-btn">Import JSON</button>
+          <button type="button" id="resetAllBtn" class="copy-btn backup-btn danger-btn">Reset All</button>
+          <input type="file" id="importJsonInput" accept="application/json,.json" class="hidden">
+        </div>
+        <p id="backupStatus" class="validation backup-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <!-- Right Panel: Live Receipt & Transaction History Window -->
+      <div class="right-column">
+        <div class="panel preview-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="section-kicker">03 / SUMMARY OUTPUT</p>
+              <h2>Receipt<span class="accent">.</span></h2>
+            </div>
+            <span class="preview-tag">LIVE TOTAL</span>
+          </div>
+
+          <div class="receipt-card" id="receiptCard">
+            <div class="receipt-header">
+              <div class="receipt-brand">POCKETSUM.</div>
+              <div class="receipt-meta" id="receiptDate">DATE: —</div>
+              <div class="receipt-dashed"></div>
+            </div>
+
+            <div class="receipt-cols">
+              <span>ITEM / ACCOUNT</span>
+              <span>TYPE</span>
+              <span class="right">AMOUNT</span>
+            </div>
+
+            <div id="receiptItems" class="receipt-items"></div>
+
+            <div class="receipt-dashed"></div>
+
+            <div class="receipt-subtotals">
+              <div class="receipt-row">
+                <span>CASH SUBTOTAL</span>
+                <span id="cashSubtotal">₱0.00</span>
+              </div>
+              <div class="receipt-row">
+                <span>CASHLESS SUBTOTAL</span>
+                <span id="cashlessSubtotal">₱0.00</span>
+              </div>
+              <div class="receipt-row">
+                <span>SAVINGS (EXCLUDED)</span>
+                <span id="savingsExcludedTotal">₱0.00</span>
+              </div>
+            </div>
+
+            <div class="receipt-dashed"></div>
+
+            <div class="receipt-total-row">
+              <span>TOTAL</span>
+              <strong id="grandTotal">₱0.00</strong>
+            </div>
+
+            <p class="receipt-footnote" id="receiptFootnote">Savings accounts are excluded from total.</p>
+          </div>
+
+          <div class="formula-note">
+            <span class="formula-symbol">Σ</span>
+            <div>
+              <strong>Savings & Denomination Breakdown</strong>
+              <p>Checking <strong>Savings</strong> on any wallet excludes it from the total while keeping the total visible. Included cash wallets list each bill and coin count on the receipt.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Separate Transaction History Window -->
+        <section class="panel history-panel" aria-label="Transaction history">
+          <div class="panel-heading">
+            <div>
+              <p class="section-kicker">04 / QUICK ADJUST LOG</p>
+              <h2>Transaction history<span class="accent">.</span></h2>
+            </div>
+            <div class="history-actions">
+              <span class="history-count"><span id="txHistoryCount">0</span> LOGGED</span>
+              <button type="button" id="clearHistoryBtn" class="text-button">Clear log</button>
+            </div>
+          </div>
+
+          <div id="txHistoryList" class="history-window" role="log" aria-live="polite"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>POCKETSUM. / PERSONAL UTILITIES</span>
+    <span>DESIGNED WITH INTENTION <b>✳</b></span>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
