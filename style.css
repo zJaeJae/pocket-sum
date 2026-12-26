@@ -330,6 +330,10 @@ main {
   text-decoration: underline;
 }
 
+.danger-text-button {
+  color: var(--error);
+}
+
 .denom-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -422,7 +426,8 @@ main {
 
 /* Quick Adjust & Edit Boxes */
 .tx-box,
-.edit-box {
+.edit-box,
+.edit-tx-box {
   margin-top: 18px;
   padding: 14px;
   background: var(--bg-card);
@@ -430,8 +435,10 @@ main {
   border-radius: 5px;
 }
 
-.edit-box {
+.edit-box,
+.edit-tx-box {
   margin-top: 14px;
+  margin-bottom: 14px;
   border-color: var(--accent-light);
 }
 
@@ -458,7 +465,9 @@ main {
 .tx-box .field select,
 .tx-box .mode-switch,
 .edit-box .field input,
-.edit-box .mode-switch {
+.edit-box .mode-switch,
+.edit-tx-box .field input,
+.edit-tx-box .mode-switch {
   background: var(--bg-soft);
 }
 
@@ -528,6 +537,12 @@ main {
   box-shadow: 0 0 8px var(--success);
 }
 
+.drag-hint {
+  color: var(--muted);
+  font-size: 0.7rem;
+  margin: -10px 0 12px;
+}
+
 /* Account List */
 .account-list {
   display: flex;
@@ -539,17 +554,61 @@ main {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 12px 14px;
-  transition: opacity 0.2s, border-color 0.2s;
+  padding: 10px 8px;
+  transition: opacity 0.2s, border-color 0.2s, transform 0.15s, background 0.15s;
 }
 
 .account-item.excluded {
   opacity: 0.65;
   border-style: dashed;
+}
+
+.account-item.dragging {
+  opacity: 0.45;
+  border-color: var(--accent-light);
+  background: var(--bg-elevated);
+}
+
+.account-item.drag-over {
+  border-color: var(--success);
+  box-shadow: 0 0 0 1px var(--success);
+}
+
+.drag-handle {
+  width: 18px;
+  min-height: 34px;
+  display: grid;
+  place-items: center;
+  color: #6f6f7a;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+  border-radius: 3px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.drag-handle:hover {
+  color: var(--accent-light);
+  background: rgba(146, 146, 240, 0.1);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.account-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
 }
 
 .account-left {
@@ -894,12 +953,101 @@ main {
   font-weight: 700;
 }
 
+/* Balance Trend Line Graph */
+.chart-card {
+  background: #111115;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+
+.chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.chart-title {
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: var(--muted);
+}
+
+.chart-range-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.range-btn {
+  padding: 4px 8px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.range-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.range-btn.active {
+  background: var(--accent);
+  border-color: var(--accent-light);
+  color: #ffffff;
+}
+
+.chart-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 185px;
+}
+
+#txChartCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.chart-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 0.72rem;
+  pointer-events: none;
+}
+
+.chart-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  color: var(--muted);
+}
+
 /* Transaction History Window */
 .history-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-top: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
 }
 
 .history-count {
@@ -909,6 +1057,78 @@ main {
   letter-spacing: 1.5px;
   text-transform: uppercase;
   white-space: nowrap;
+  margin-right: 2px;
+}
+
+.mini-action-btn {
+  padding: 3px 8px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.mini-action-btn:hover:not(:disabled) {
+  border-color: var(--accent-light);
+  color: var(--accent-light);
+}
+
+.mini-action-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.confirm-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: rgba(255, 123, 138, 0.1);
+  border: 1px solid rgba(255, 123, 138, 0.4);
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--error);
+}
+
+.confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.confirm-btn {
+  padding: 4px 10px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.confirm-btn:hover {
+  border-color: var(--accent-light);
+}
+
+.confirm-btn.danger {
+  background: rgba(255, 123, 138, 0.22);
+  border-color: var(--error);
+  color: #ffffff;
+}
+
+.confirm-btn.danger:hover {
+  background: var(--error);
+  color: #101012;
 }
 
 .history-window {
@@ -1014,6 +1234,14 @@ main {
   word-break: break-word;
 }
 
+.history-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .history-amount {
   font-size: 0.8rem;
   font-weight: 700;
@@ -1027,6 +1255,51 @@ main {
 }
 
 .history-amount.withdraw {
+  color: var(--error);
+}
+
+.history-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font);
+}
+
+.tx-row-btn {
+  padding: 2px 7px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.tx-row-btn:hover {
+  color: var(--accent-light);
+  border-color: var(--accent-light);
+}
+
+.tx-row-btn.remove:hover {
+  color: var(--error);
+  border-color: rgba(255, 123, 138, 0.5);
+  background: rgba(255, 123, 138, 0.1);
+}
+
+.history-remove-confirm {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: var(--font);
+  font-size: 0.68rem;
+  font-weight: 700;
   color: var(--error);
 }
 
@@ -1089,7 +1362,7 @@ main {
   .backup-bar {
     grid-template-columns: 1fr;
   }
-  .account-item {
+  .account-body {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
@@ -1117,6 +1390,12 @@ main {
   .history-item {
     flex-direction: column;
     gap: 6px;
+  }
+  .history-side {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
   }
   .history-amount {
     text-align: left;

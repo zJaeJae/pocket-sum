@@ -170,11 +170,12 @@
         <div class="panel-heading list-heading">
           <div>
             <p class="section-kicker">02 / MANAGE ACCOUNTS</p>
-            <h2>Active wallets<span class="accent">.</span></h2>
+            <h2>Active Wallets<span class="accent">.</span></h2>
           </div>
           <span class="live-label"><span class="live-dot"></span> <span id="accountCount">0</span> SAVED</span>
         </div>
 
+        <p class="drag-hint">Drag either <strong>⋮⋮</strong> edge handle on a wallet box to reorder.</p>
         <div id="accountList" class="account-list"></div>
 
         <!-- Edit Account Drawer -->
@@ -283,7 +284,86 @@
             </div>
             <div class="history-actions">
               <span class="history-count"><span id="txHistoryCount">0</span> LOGGED</span>
-              <button type="button" id="clearHistoryBtn" class="text-button">Clear log</button>
+              <button type="button" id="undoTxBtn" class="mini-action-btn" disabled title="Undo last transaction action">Undo</button>
+              <button type="button" id="redoTxBtn" class="mini-action-btn" disabled title="Redo undone transaction action">Redo</button>
+              <button type="button" id="clearHistoryBtn" class="text-button danger-text-button">Clear log</button>
+            </div>
+          </div>
+
+          <div id="clearLogConfirmBar" class="confirm-banner hidden" role="region" aria-label="Confirm clear log">
+            <span>Are you sure you want to clear all transaction history?</span>
+            <div class="confirm-actions">
+              <button type="button" id="confirmClearLogBtn" class="confirm-btn danger">Yes, Clear</button>
+              <button type="button" id="cancelClearLogBtn" class="confirm-btn">Cancel</button>
+            </div>
+          </div>
+
+          <!-- Inline Edit Transaction Drawer -->
+          <form id="editTxForm" class="edit-tx-box hidden" novalidate>
+            <div class="tx-header">
+              <span>Edit Transaction <small id="editTxTargetLabel">ENTRY</small></span>
+              <button type="button" id="cancelEditTxBtn" class="text-button">Cancel</button>
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <span>Action <small>DIRECTION</small></span>
+                <div class="mode-switch" role="group" aria-label="Edit transaction direction">
+                  <button type="button" class="mode-btn" data-edit-tx-action="deposit">Deposit (+)</button>
+                  <button type="button" class="mode-btn" data-edit-tx-action="withdraw">Withdraw (−)</button>
+                </div>
+              </div>
+
+              <label class="field">
+                <span>Transaction Name / Note <small>OPTIONAL</small></span>
+                <input id="editTxName" type="text" placeholder="Transaction note">
+              </label>
+
+              <div id="editTxCashlessFields" class="span-2 hidden">
+                <label class="field">
+                  <span>Amount <small>PHP</small></span>
+                  <input id="editTxAmount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00">
+                </label>
+              </div>
+
+              <div id="editTxCashFields" class="span-2 hidden">
+                <div class="denom-section">
+                  <div class="denom-header">
+                    <span>Bills & Coins <small>₱1,000 TO 5¢</small></span>
+                    <button type="button" id="clearEditTxDenomsBtn" class="text-button">Clear counts</button>
+                  </div>
+                  <div id="editTxDenomGrid" class="denom-grid"></div>
+                </div>
+                <div class="computed-box">
+                  <span>UPDATED AMOUNT</span>
+                  <strong id="computedEditTxTotal">₱0.00</strong>
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" class="copy-btn primary full-btn">Save Transaction</button>
+            <p id="editTxValidation" class="validation" role="status" aria-live="polite"></p>
+          </form>
+
+          <!-- Balance Line Graph -->
+          <div class="chart-card">
+            <div class="chart-header">
+              <span class="chart-title">BALANCE TREND</span>
+              <div class="chart-range-switch" role="group" aria-label="Chart timeframe">
+                <button type="button" class="range-btn active" data-range="daily">Daily</button>
+                <button type="button" class="range-btn" data-range="weekly">Weekly</button>
+                <button type="button" class="range-btn" data-range="monthly">Monthly</button>
+                <button type="button" class="range-btn" data-range="yearly">Yearly</button>
+                <button type="button" class="range-btn" data-range="lifetime">Lifetime</button>
+              </div>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="txChartCanvas"></canvas>
+              <div id="txChartEmpty" class="chart-empty">No transactions in this range yet.</div>
+            </div>
+            <div class="chart-meta">
+              <span id="txChartLeftLabel">FIRST TX: —</span>
+              <span id="txChartRightLabel">LATEST: —</span>
             </div>
           </div>
 

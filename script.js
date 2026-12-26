@@ -72,14 +72,72 @@ const receiptFootnoteEl = document.getElementById("receiptFootnote");
 
 const txHistoryListEl = document.getElementById("txHistoryList");
 const txHistoryCountEl = document.getElementById("txHistoryCount");
+const undoTxBtn = document.getElementById("undoTxBtn");
+const redoTxBtn = document.getElementById("redoTxBtn");
 const clearHistoryBtn = document.getElementById("clearHistoryBtn");
+const clearLogConfirmBar = document.getElementById("clearLogConfirmBar");
+const confirmClearLogBtn = document.getElementById("confirmClearLogBtn");
+const cancelClearLogBtn = document.getElementById("cancelClearLogBtn");
+
+const editTxForm = document.getElementById("editTxForm");
+const editTxTargetLabelEl = document.getElementById("editTxTargetLabel");
+const cancelEditTxBtn = document.getElementById("cancelEditTxBtn");
+const editTxActionButtons = document.querySelectorAll(".mode-btn[data-edit-tx-action]");
+const editTxNameInput = document.getElementById("editTxName");
+const editTxCashlessFields = document.getElementById("editTxCashlessFields");
+const editTxCashFields = document.getElementById("editTxCashFields");
+const editTxAmountInput = document.getElementById("editTxAmount");
+const editTxDenomGridEl = document.getElementById("editTxDenomGrid");
+const clearEditTxDenomsBtn = document.getElementById("clearEditTxDenomsBtn");
+const computedEditTxTotalEl = document.getElementById("computedEditTxTotal");
+const editTxValidationEl = document.getElementById("editTxValidation");
+
+const txChartCanvas = document.getElementById("txChartCanvas");
+const txChartEmptyEl = document.getElementById("txChartEmpty");
+const txChartLeftLabel = document.getElementById("txChartLeftLabel");
+const txChartRightLabel = document.getElementById("txChartRightLabel");
+const rangeButtons = document.querySelectorAll(".range-btn[data-range]");
 
 let selectedType = "cash";
 let selectedTxAction = "deposit";
+let selectedChartRange = "daily";
 let editingAccountId = null;
 let selectedEditType = "cash";
+let editingTxId = null;
+let selectedEditTxAction = "deposit";
+let pendingRemoveTxId = null;
 let isConfirmingReset = false;
 let resetConfirmTimer = null;
+let draggedAccountId = null;
+
+// Undo / Redo stacks for transaction history operations
+let undoStack = [];
+let redoStack = [];
+
+function cloneAccounts(list) {
+  return JSON.parse(JSON.stringify(list));
+}
+
+function cloneHistory(list) {
+  return JSON.parse(JSON.stringify(list));
+}
+
+function pushUndoSnapshot() {
+  undoStack.push({
+    accounts: cloneAccounts(accounts),
+    txHistory: cloneHistory(txHistory)
+  });
+  if (undoStack.length > 50) {
+    undoStack.shift();
+  }
+  redoStack = [];
+  syncUndoRedoButtons();
+}
+
+function syncUndoRedoButtons() {
+  if (undoTxBtn) undoTxBtn.disabled = undoStack.length === 0;
+  if (redoTxBtn) redoTxBtn.disabled = redoStack.length === 0;
+}
 
 function buildDenomInputs() {
   denomGridEl.innerHTML = DENOMINATIONS.map(d => `
@@ -115,6 +173,23 @@ function buildTxDenomInputs() {
   `).join("");
 }
 
+function buildEditTxDenomInputs() {
+  editTxDenomGridEl.innerHTML = DENOMINATIONS.map(d => `
+    <label class="denom-cell">
+      <span class="denom-label">${d.label}</span>
+      <input
+        type="number"
+        min="0"
+        step="1"
+        inputmode="numeric"
+        class="denom-input edit-tx-denom-input"
+        data-denom="${d.key}"
+        placeholder="0"
+      >
+    </label>
+  `).join("");
+}
+
 function getDenomCountsFromForm() {
   const counts = {};
   denomGridEl.querySelectorAll(".denom-input").forEach(input => {
@@ -129,6 +204,15 @@ function getDenomCountsFromForm() {
 function getTxDenomCounts() {
   const counts = {};
   txDenomGridEl.querySelectorAll(".tx-denom-input").forEach(input => {
+    const qty = Math.max(0, Math.floor(Number(input.value) || 0));
+    if (qty > 0) counts[input.dataset.denom] = qty;
+  });
+  return counts;
+}
+
+function getEditTxDenomCounts() {
+  const counts = {};
+  editTxDenomGridEl.querySelectorAll(".edit-tx-denom-input").forEach(input => {
     const qty = Math.max(0, Math.floor(Number(input.value) || 0));
     if (qty > 0) counts[input.dataset.denom] = qty;
   });
@@ -156,6 +240,18 @@ function formatDenomSummary(counts) {
     .join(", ");
 }
 
+function getSpendableTotal() {
+  let sum = 0;
+  accounts.forEach(acc => {
+    if (!isIncludedInTotal(acc)) return;
+    const val = acc.type === "cash" && acc.denominations
+      ? sumDenominations(acc.denominations)
+      : Number(acc.balance) || 0;
+    sum += val;
+  });
+  return Math.round(sum * 100) / 100;
+}
+
 function updateComputedCashPreview() {
   const total = sumDenominations(getDenomCountsFromForm());
   computedCashTotalEl.textContent = formatPHP(total);
@@ -164,6 +260,11 @@ function updateComputedCashPreview() {
 function updateComputedTxPreview() {
   const total = sumDenominations(getTxDenomCounts());
   computedTxTotalEl.textContent = formatPHP(total);
+}
+
+function updateComputedEditTxPreview() {
+  const total = sumDenominations(getEditTxDenomCounts());
+  computedEditTxTotalEl.textContent = formatPHP(total);
 }
 
 function updateTxModeVisibility() {
@@ -222,6 +323,10 @@ function resetConfirmState() {
   }
 }
 
+function hideClearLogConfirm() {
+  if (clearLogConfirmBar) clearLogConfirmBar.classList.add("hidden");
+}
+
 function syncEditTypeButtons() {
   editTypeButtons.forEach(btn => {
     btn.classList.toggle("active", btn.dataset.editType === selectedEditType);
@@ -243,6 +348,118 @@ function closeEditAccount() {
   editingAccountId = null;
   editForm.classList.add("hidden");
   editValidationEl.textContent = "";
+}
+
+function syncEditTxActionButtons() {
+  editTxActionButtons.forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.editTxAction === selectedEditTxAction);
+  });
+}
+
+function openEditTransaction(entry) {
+  editingTxId = entry.id;
+  pendingRemoveTxId = null;
+  selectedEditTxAction = entry.action === "withdraw" ? "withdraw" : "deposit";
+  editTxNameInput.value = entry.note || "";
+  editTxTargetLabelEl.textContent = `${entry.accountName.toUpperCase()} · ${entry.accountType.toUpperCase()}`;
+  editTxValidationEl.textContent = "";
+  syncEditTxActionButtons();
+
+  if (entry.accountType === "cash") {
+    editTxCashFields.classList.remove("hidden");
+    editTxCashlessFields.classList.add("hidden");
+    editTxDenomGridEl.querySelectorAll(".edit-tx-denom-input").forEach(input => {
+      const qty = entry.denominations ? Math.max(0, Math.floor(Number(entry.denominations[input.dataset.denom]) || 0)) : 0;
+      input.value = qty > 0 ? String(qty) : "";
+    });
+    updateComputedEditTxPreview();
+  } else {
+    editTxCashFields.classList.add("hidden");
+    editTxCashlessFields.classList.remove("hidden");
+    editTxAmountInput.value = Number(entry.amount) > 0 ? String(Number(entry.amount)) : "";
+  }
+
+  editTxForm.classList.remove("hidden");
+  editTxNameInput.focus();
+}
+
+function closeEditTransaction() {
+  editingTxId = null;
+  editTxForm.classList.add("hidden");
+  editTxValidationEl.textContent = "";
+}
+
+function revertTxEffectOnAccount(acc, entry) {
+  if (!acc || !entry) return;
+  const reverseSign = entry.action === "deposit" ? -1 : 1;
+
+  if (acc.type === "cash") {
+    acc.denominations = acc.denominations || {};
+    const counts = entry.denominations || {};
+    DENOMINATIONS.forEach(d => {
+      const currentQty = Math.max(0, Math.floor(Number(acc.denominations[d.key]) || 0));
+      const txQty = Math.max(0, Math.floor(Number(counts[d.key]) || 0));
+      const nextQty = Math.max(0, currentQty + reverseSign * txQty);
+      if (nextQty > 0) {
+        acc.denominations[d.key] = nextQty;
+      } else {
+        delete acc.denominations[d.key];
+      }
+    });
+    acc.balance = sumDenominations(acc.denominations);
+  } else {
+    const currentBal = Number(acc.balance) || 0;
+    const amt = Number(entry.amount) || 0;
+    acc.balance = Math.round((currentBal + reverseSign * amt) * 100) / 100;
+  }
+}
+
+function applyTxEffectToAccount(acc, action, amount, denominations) {
+  if (!acc) return;
+  const sign = action === "deposit" ? 1 : -1;
+
+  if (acc.type === "cash") {
+    acc.denominations = acc.denominations || {};
+    const counts = denominations || {};
+    DENOMINATIONS.forEach(d => {
+      const currentQty = Math.max(0, Math.floor(Number(acc.denominations[d.key]) || 0));
+      const txQty = Math.max(0, Math.floor(Number(counts[d.key]) || 0));
+      const nextQty = Math.max(0, currentQty + sign * txQty);
+      if (nextQty > 0) {
+        acc.denominations[d.key] = nextQty;
+      } else {
+        delete acc.denominations[d.key];
+      }
+    });
+    acc.balance = sumDenominations(acc.denominations);
+  } else {
+    const currentBal = Number(acc.balance) || 0;
+    const amt = Number(amount) || 0;
+    acc.balance = Math.round((currentBal + sign * amt) * 100) / 100;
+  }
+}
+
+function recalculateTotalAfterSeries() {
+  const asc = [...txHistory]
+    .filter(e => !Number.isNaN(new Date(e.timestamp).getTime()))
+    .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+
+  if (asc.length === 0) return;
+
+  let running = getSpendableTotal();
+  const mapAfter = new Map();
+  for (let i = asc.length - 1; i >= 0; i--) {
+    const e = asc[i];
+    mapAfter.set(e.id, Math.round(running * 100) / 100);
+    const delta = e.action === "deposit" ? Number(e.amount) || 0 : -(Number(e.amount) || 0);
+    running = Math.round((running - delta) * 100) / 100;
+  }
+
+  txHistory.forEach(entry => {
+    if (mapAfter.has(entry.id)) {
+      entry.totalAfter = mapAfter.get(entry.id);
+    }
+  });
 }
 
 function normalizeImportedAccounts(rawData) {
@@ -307,11 +524,13 @@ function normalizeImportedHistory(rawHistory) {
     .filter(entry => entry && typeof entry === "object")
     .map(entry => ({
       id: typeof entry.id === "string" && entry.id ? entry.id : crypto.randomUUID(),
+      accountId: typeof entry.accountId === "string" ? entry.accountId : null,
       action: entry.action === "withdraw" ? "withdraw" : "deposit",
       note: String(entry.note || "").trim(),
       accountName: String(entry.accountName || "Wallet"),
       accountType: entry.accountType === "cash" ? "cash" : "cashless",
       amount: Math.max(0, Number(entry.amount) || 0),
+      totalAfter: Number.isFinite(Number(entry.totalAfter)) ? Number(entry.totalAfter) : null,
       denominations: entry.denominations && typeof entry.denominations === "object" ? entry.denominations : null,
       timestamp: typeof entry.timestamp === "string" && entry.timestamp ? entry.timestamp : new Date().toISOString()
     }));
@@ -351,11 +570,13 @@ function saveHistory() {
 function recordQuickAdjustTx({ action, note = "", acc, amount, denominations = null }) {
   txHistory.unshift({
     id: crypto.randomUUID(),
+    accountId: acc.id,
     action: action === "withdraw" ? "withdraw" : "deposit",
     note: String(note || "").trim(),
     accountName: acc.name,
     accountType: acc.type,
     amount: Math.round(Number(amount) * 100) / 100,
+    totalAfter: getSpendableTotal(),
     denominations,
     timestamp: new Date().toISOString()
   });
@@ -374,11 +595,213 @@ function formatTxTimestamp(isoStr) {
   });
 }
 
+function formatShortDate(isoStr) {
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return "—";
+  return dt.toLocaleDateString("en-PH", { month: "short", day: "2-digit" });
+}
+
+// Compute running balance series sorted chronologically (oldest → newest)
+function getChronologicalPoints() {
+  const asc = [...txHistory]
+    .filter(e => !Number.isNaN(new Date(e.timestamp).getTime()))
+    .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+
+  if (asc.length === 0) return [];
+
+  let fallbackRunning = getSpendableTotal();
+  const points = new Array(asc.length);
+  for (let i = asc.length - 1; i >= 0; i--) {
+    const e = asc[i];
+    if (e.totalAfter !== null && Number.isFinite(e.totalAfter)) {
+      points[i] = { ...e, value: e.totalAfter, date: new Date(e.timestamp) };
+      const delta = e.action === "deposit" ? e.amount : -e.amount;
+      fallbackRunning = e.totalAfter - delta;
+    } else {
+      points[i] = { ...e, value: Math.round(fallbackRunning * 100) / 100, date: new Date(e.timestamp) };
+      const delta = e.action === "deposit" ? e.amount : -e.amount;
+      fallbackRunning -= delta;
+    }
+  }
+  return points;
+}
+
+function isSameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+}
+
+function getWeekStart(d) {
+  const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  copy.setDate(copy.getDate() - copy.getDay());
+  return copy;
+}
+
+function getRangeOpacityAndFilter(points, range) {
+  const now = new Date();
+  if (range === "lifetime") {
+    return points.map(p => ({ ...p, opacity: 1 }));
+  }
+
+  let windowPoints = [];
+  if (range === "daily") {
+    const weekStart = getWeekStart(now);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekEnd.getDate() + 7);
+    windowPoints = points.filter(p => p.date >= weekStart && p.date < weekEnd);
+    const maxTime = windowPoints.length ? windowPoints[windowPoints.length - 1].date : now;
+    return windowPoints.map(p => {
+      if (isSameDay(p.date, now) || isSameDay(p.date, maxTime)) {
+        return { ...p, opacity: 1 };
+      }
+      const daysDiff = Math.max(0, (maxTime - p.date) / 86400000);
+      return { ...p, opacity: Math.max(0.22, 0.72 - daysDiff * 0.08) };
+    });
+  }
+
+  if (range === "weekly") {
+    windowPoints = points.filter(p =>
+      p.date.getFullYear() === now.getFullYear() &&
+      p.date.getMonth() === now.getMonth()
+    );
+    const latestWeek = windowPoints.length ? getWeekStart(windowPoints[windowPoints.length - 1].date).getTime() : getWeekStart(now).getTime();
+    return windowPoints.map(p => {
+      const wStart = getWeekStart(p.date).getTime();
+      if (wStart === latestWeek) return { ...p, opacity: 1 };
+      const weeksDiff = Math.max(1, Math.round((latestWeek - wStart) / (7 * 86400000)));
+      return { ...p, opacity: Math.max(0.22, 0.75 - weeksDiff * 0.14) };
+    });
+  }
+
+  if (range === "monthly") {
+    windowPoints = points.filter(p => p.date.getFullYear() === now.getFullYear());
+    const latestMonth = windowPoints.length ? windowPoints[windowPoints.length - 1].date.getMonth() : now.getMonth();
+    return windowPoints.map(p => {
+      if (p.date.getMonth() === latestMonth) return { ...p, opacity: 1 };
+      const mDiff = Math.max(1, latestMonth - p.date.getMonth());
+      return { ...p, opacity: Math.max(0.22, 0.78 - mDiff * 0.06) };
+    });
+  }
+
+  if (range === "yearly") {
+    const latestYear = points.length ? points[points.length - 1].date.getFullYear() : now.getFullYear();
+    return points.map(p => {
+      if (p.date.getFullYear() === latestYear) return { ...p, opacity: 1 };
+      const yDiff = Math.max(1, latestYear - p.date.getFullYear());
+      return { ...p, opacity: Math.max(0.2, 0.75 - yDiff * 0.15) };
+    });
+  }
+
+  return points.map(p => ({ ...p, opacity: 1 }));
+}
+
+function renderChart() {
+  if (!txChartCanvas) return;
+  const rect = txChartCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.max(240, rect.width || 400);
+  const height = Math.max(140, rect.height || 185);
+  txChartCanvas.width = Math.round(width * dpr);
+  txChartCanvas.height = Math.round(height * dpr);
+
+  const ctx = txChartCanvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, width, height);
+
+  const allPoints = getChronologicalPoints();
+  const series = getRangeOpacityAndFilter(allPoints, selectedChartRange);
+
+  if (series.length === 0) {
+    txChartEmptyEl.classList.remove("hidden");
+    txChartLeftLabel.textContent = "FIRST TX: —";
+    txChartRightLabel.textContent = "LATEST: —";
+    return;
+  }
+
+  txChartEmptyEl.classList.add("hidden");
+  txChartLeftLabel.textContent = `FIRST TX: ${formatShortDate(series[0].timestamp)} (${formatPHP(series[0].value)})`;
+  txChartRightLabel.textContent = `LATEST: ${formatShortDate(series[series.length - 1].timestamp)} (${formatPHP(series[series.length - 1].value)})`;
+
+  const padLeft = 10;
+  const padRight = 10;
+  const padTop = 18;
+  const padBottom = 18;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const vals = series.map(p => p.value);
+  let minVal = Math.min(...vals);
+  let maxVal = Math.max(...vals);
+  if (minVal === maxVal) {
+    minVal = Math.max(0, minVal - 100);
+    maxVal = maxVal + 100;
+  } else {
+    const buffer = (maxVal - minVal) * 0.1;
+    minVal = Math.max(0, minVal - buffer);
+    maxVal = maxVal + buffer;
+  }
+
+  const getX = idx => series.length === 1
+    ? padLeft + plotW / 2
+    : padLeft + (idx / (series.length - 1)) * plotW;
+
+  const getY = val => padTop + plotH - ((val - minVal) / (maxVal - minVal)) * plotH;
+
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 3; i++) {
+    const y = padTop + (i / 3) * plotH;
+    ctx.beginPath();
+    ctx.moveTo(padLeft, y);
+    ctx.lineTo(width - padRight, y);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "rgba(162, 162, 173, 0.75)";
+  ctx.font = '10px "JetBrains Mono", monospace';
+  ctx.textAlign = "left";
+  ctx.fillText(formatPHP(maxVal), padLeft + 2, padTop - 5);
+  ctx.fillText(formatPHP(minVal), padLeft + 2, height - 4);
+
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+
+  for (let i = 0; i < series.length - 1; i++) {
+    const p1 = series[i];
+    const p2 = series[i + 1];
+    const segOpacity = Math.max(0.2, Math.min(1, p2.opacity));
+    const isUp = p2.value >= p1.value;
+    ctx.strokeStyle = isUp
+      ? `rgba(126, 226, 184, ${segOpacity})`
+      : `rgba(255, 123, 138, ${segOpacity})`;
+    ctx.beginPath();
+    ctx.moveTo(getX(i), getY(p1.value));
+    ctx.lineTo(getX(i + 1), getY(p2.value));
+    ctx.stroke();
+  }
+
+  series.forEach((p, idx) => {
+    const x = getX(idx);
+    const y = getY(p.value);
+    const isDeposit = p.action === "deposit";
+    ctx.fillStyle = isDeposit
+      ? `rgba(126, 226, 184, ${p.opacity})`
+      : `rgba(255, 123, 138, ${p.opacity})`;
+    ctx.beginPath();
+    ctx.arc(x, y, idx === series.length - 1 ? 4.5 : 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
 function renderHistory() {
   txHistoryCountEl.textContent = txHistory.length;
+  syncUndoRedoButtons();
 
   if (txHistory.length === 0) {
     txHistoryListEl.innerHTML = `<div class="empty-state">No deposits or withdrawals logged yet. Use Quick Adjust above to record one.</div>`;
+    renderChart();
     return;
   }
 
@@ -386,9 +809,10 @@ function renderHistory() {
     const isDeposit = entry.action === "deposit";
     const signPrefix = isDeposit ? "+" : "−";
     const denomText = entry.accountType === "cash" ? formatDenomSummary(entry.denominations) : "";
+    const isConfirmingRemove = pendingRemoveTxId === entry.id;
 
     return `
-      <div class="history-item">
+      <div class="history-item" data-tx-id="${entry.id}">
         <div class="history-main">
           <div class="history-top">
             <span class="history-badge ${entry.action}">${isDeposit ? "DEPOSIT" : "WITHDRAWAL"}</span>
@@ -397,11 +821,28 @@ function renderHistory() {
           ${entry.note ? `<div class="history-label">${escapeHtml(entry.note)}</div>` : ""}
           <div class="history-meta">${escapeHtml(entry.accountType.toUpperCase())} · ${escapeHtml(formatTxTimestamp(entry.timestamp))}</div>
           ${denomText ? `<div class="history-denoms">${escapeHtml(denomText)}</div>` : ""}
+          ${isConfirmingRemove ? `
+            <div class="history-remove-confirm">
+              <span>Are you sure you want to remove this transaction?</span>
+              <div class="confirm-actions">
+                <button type="button" class="confirm-btn danger" data-tx-action="confirm-remove">Yes, Remove</button>
+                <button type="button" class="confirm-btn" data-tx-action="cancel-remove">Cancel</button>
+              </div>
+            </div>
+          ` : ""}
         </div>
-        <div class="history-amount ${entry.action}">${signPrefix}${formatPHP(entry.amount)}</div>
+        <div class="history-side">
+          <div class="history-amount ${entry.action}">${signPrefix}${formatPHP(entry.amount)}</div>
+          <div class="history-item-actions">
+            <button type="button" class="tx-row-btn" data-tx-action="edit" title="Edit transaction">Edit</button>
+            <button type="button" class="tx-row-btn remove" data-tx-action="prompt-remove" title="Remove transaction">Remove</button>
+          </div>
+        </div>
       </div>
     `;
   }).join("");
+
+  renderChart();
 }
 
 function formatPHP(amount) {
@@ -429,7 +870,6 @@ function render() {
   accountCountEl.textContent = accounts.length;
   syncTxAccountDropdown();
 
-  // Render Account List (Left Panel — read-only balances; adjust via Quick Adjust)
   if (accounts.length === 0) {
     accountListEl.innerHTML = `<div class="empty-state">No wallets added yet. Add a cash or cashless account above.</div>`;
   } else {
@@ -440,48 +880,53 @@ function render() {
         : Number(acc.balance) || 0;
 
       return `
-        <div class="account-item ${activeInTotal ? "" : "excluded"}" data-id="${acc.id}">
-          <div class="account-left">
-            <input
-              type="checkbox"
-              class="include-toggle"
-              data-action="toggle"
-              title="Include in total"
-              aria-label="Include ${escapeHtml(acc.name)} in total"
-              ${acc.included ? "checked" : ""}
-              ${acc.isSavings ? "disabled" : ""}
-            >
-            <div class="account-info">
-              <div class="account-name-row">
-                <span class="account-name">${escapeHtml(acc.name)}</span>
-                <span class="type-badge ${acc.type}">${acc.type}</span>
-                ${acc.isSavings ? `<span class="type-badge savings">SAVINGS</span>` : ""}
+        <div class="account-item ${activeInTotal ? "" : "excluded"}" data-id="${acc.id}" draggable="true">
+          <span class="drag-handle" title="Drag to reorder" aria-label="Drag handle">⋮⋮</span>
+
+          <div class="account-body">
+            <div class="account-left">
+              <input
+                type="checkbox"
+                class="include-toggle"
+                data-action="toggle"
+                title="Include in total"
+                aria-label="Include ${escapeHtml(acc.name)} in total"
+                ${acc.included ? "checked" : ""}
+                ${acc.isSavings ? "disabled" : ""}
+              >
+              <div class="account-info">
+                <div class="account-name-row">
+                  <span class="account-name">${escapeHtml(acc.name)}</span>
+                  <span class="type-badge ${acc.type}">${acc.type}</span>
+                  ${acc.isSavings ? `<span class="type-badge savings">SAVINGS</span>` : ""}
+                </div>
               </div>
+            </div>
+
+            <div class="account-right">
+              <label class="savings-pill-label" title="Exclude from total as Savings">
+                <input
+                  type="checkbox"
+                  class="savings-toggle"
+                  data-action="savings"
+                  ${acc.isSavings ? "checked" : ""}
+                >
+                <span>Savings</span>
+              </label>
+
+              <span class="account-amount">${formatPHP(amountVal)}</span>
+
+              <button type="button" class="edit-btn" data-action="edit" title="Rename or change type" aria-label="Edit ${escapeHtml(acc.name)}">Edit</button>
+              <button type="button" class="delete-btn" data-action="delete" title="Remove account" aria-label="Remove ${escapeHtml(acc.name)}">×</button>
             </div>
           </div>
 
-          <div class="account-right">
-            <label class="savings-pill-label" title="Exclude from total as Savings">
-              <input
-                type="checkbox"
-                class="savings-toggle"
-                data-action="savings"
-                ${acc.isSavings ? "checked" : ""}
-              >
-              <span>Savings</span>
-            </label>
-
-            <span class="account-amount">${formatPHP(amountVal)}</span>
-
-            <button type="button" class="edit-btn" data-action="edit" title="Rename or change type" aria-label="Edit ${escapeHtml(acc.name)}">Edit</button>
-            <button type="button" class="delete-btn" data-action="delete" title="Remove account" aria-label="Remove ${escapeHtml(acc.name)}">×</button>
-          </div>
+          <span class="drag-handle" title="Drag to reorder" aria-label="Drag handle">⋮⋮</span>
         </div>
       `;
     }).join("");
   }
 
-  // Render Receipt (Right Panel)
   let cashSum = 0;
   let cashlessSum = 0;
   let savingsSum = 0;
@@ -517,7 +962,6 @@ function render() {
         </div>
       `);
 
-      // List each bill and coin making up a cash account
       if (acc.type === "cash" && acc.denominations) {
         DENOMINATIONS.forEach(d => {
           const qty = Math.max(0, Math.floor(Number(acc.denominations[d.key]) || 0));
@@ -558,6 +1002,53 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+// Drag-and-drop wallet reordering
+accountListEl.addEventListener("dragstart", e => {
+  const item = e.target.closest(".account-item");
+  if (!item) return;
+  draggedAccountId = item.dataset.id;
+  item.classList.add("dragging");
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", draggedAccountId);
+});
+
+accountListEl.addEventListener("dragend", () => {
+  draggedAccountId = null;
+  accountListEl.querySelectorAll(".account-item").forEach(el => {
+    el.classList.remove("dragging", "drag-over");
+  });
+});
+
+accountListEl.addEventListener("dragover", e => {
+  e.preventDefault();
+  const target = e.target.closest(".account-item");
+  if (!target || target.dataset.id === draggedAccountId) return;
+  accountListEl.querySelectorAll(".account-item").forEach(el => {
+    el.classList.toggle("drag-over", el === target);
+  });
+  e.dataTransfer.dropEffect = "move";
+});
+
+accountListEl.addEventListener("dragleave", e => {
+  const target = e.target.closest(".account-item");
+  if (target) target.classList.remove("drag-over");
+});
+
+accountListEl.addEventListener("drop", e => {
+  e.preventDefault();
+  const target = e.target.closest(".account-item");
+  if (!target || !draggedAccountId || target.dataset.id === draggedAccountId) return;
+
+  const fromIdx = accounts.findIndex(a => a.id === draggedAccountId);
+  const toIdx = accounts.findIndex(a => a.id === target.dataset.id);
+  if (fromIdx === -1 || toIdx === -1) return;
+
+  const [moved] = accounts.splice(fromIdx, 1);
+  accounts.splice(toIdx, 0, moved);
+  draggedAccountId = null;
+  render();
+});
+
 // Switch between Cash and Cashless form inputs
 typeButtons.forEach(btn => {
   btn.addEventListener("click", () => {
@@ -576,7 +1067,6 @@ typeButtons.forEach(btn => {
   });
 });
 
-// Toggle custom name field when "Other" is chosen
 walletSelect.addEventListener("change", () => {
   if (walletSelect.value === "Other") {
     customNameField.classList.remove("hidden");
@@ -585,7 +1075,6 @@ walletSelect.addEventListener("change", () => {
   }
 });
 
-// Update live cash total as bill/coin counts change
 denomGridEl.addEventListener("input", updateComputedCashPreview);
 
 clearDenomsBtn.addEventListener("click", () => {
@@ -595,7 +1084,7 @@ clearDenomsBtn.addEventListener("click", () => {
   updateComputedCashPreview();
 });
 
-// Add account (not logged to Quick Adjust transaction history)
+// Add account
 form.addEventListener("submit", e => {
   e.preventDefault();
   const isSavings = newAccountSavingsInput.checked;
@@ -707,7 +1196,7 @@ accountListEl.addEventListener("change", e => {
   }
 });
 
-// Edit account handlers (rename & cash/cashless switch — not logged to Quick Adjust history)
+// Edit account handlers
 editTypeButtons.forEach(btn => {
   btn.addEventListener("click", () => {
     selectedEditType = btn.dataset.editType;
@@ -814,6 +1303,10 @@ txForm.addEventListener("submit", e => {
       }
     }
 
+    pushUndoSnapshot();
+    hideClearLogConfirm();
+    pendingRemoveTxId = null;
+
     for (const d of DENOMINATIONS) {
       const currentQty = Math.max(0, Math.floor(Number(acc.denominations[d.key]) || 0));
       const changeQty = Math.max(0, Math.floor(Number(deltaCounts[d.key]) || 0));
@@ -856,6 +1349,10 @@ txForm.addEventListener("submit", e => {
       return;
     }
 
+    pushUndoSnapshot();
+    hideClearLogConfirm();
+    pendingRemoveTxId = null;
+
     acc.balance = nextBal;
     txValidationEl.textContent = "";
 
@@ -874,10 +1371,228 @@ txForm.addEventListener("submit", e => {
   render();
 });
 
+// Undo / Redo transaction history operations
+undoTxBtn.addEventListener("click", () => {
+  if (undoStack.length === 0) return;
+  redoStack.push({
+    accounts: cloneAccounts(accounts),
+    txHistory: cloneHistory(txHistory)
+  });
+  const prev = undoStack.pop();
+  accounts = prev.accounts;
+  txHistory = prev.txHistory;
+  pendingRemoveTxId = null;
+  hideClearLogConfirm();
+  closeEditTransaction();
+  saveHistory();
+  syncUndoRedoButtons();
+  render();
+  renderHistory();
+});
+
+redoTxBtn.addEventListener("click", () => {
+  if (redoStack.length === 0) return;
+  undoStack.push({
+    accounts: cloneAccounts(accounts),
+    txHistory: cloneHistory(txHistory)
+  });
+  const next = redoStack.pop();
+  accounts = next.accounts;
+  txHistory = next.txHistory;
+  pendingRemoveTxId = null;
+  hideClearLogConfirm();
+  closeEditTransaction();
+  saveHistory();
+  syncUndoRedoButtons();
+  render();
+  renderHistory();
+});
+
+// Transaction row actions: Edit or Remove with "Are you sure?" prompt
+txHistoryListEl.addEventListener("click", e => {
+  const actionBtn = e.target.closest("[data-tx-action]");
+  if (!actionBtn) return;
+  const item = e.target.closest(".history-item");
+  if (!item) return;
+  const txId = item.dataset.txId;
+  const entry = txHistory.find(t => t.id === txId);
+  if (!entry) return;
+
+  const txAction = actionBtn.dataset.txAction;
+
+  if (txAction === "edit") {
+    openEditTransaction(entry);
+  } else if (txAction === "prompt-remove") {
+    pendingRemoveTxId = txId;
+    renderHistory();
+  } else if (txAction === "cancel-remove") {
+    pendingRemoveTxId = null;
+    renderHistory();
+  } else if (txAction === "confirm-remove") {
+    pushUndoSnapshot();
+    if (editingTxId === txId) closeEditTransaction();
+
+    const targetAcc = accounts.find(a => a.id === entry.accountId)
+      || accounts.find(a => a.name === entry.accountName && a.type === entry.accountType);
+
+    if (targetAcc) {
+      revertTxEffectOnAccount(targetAcc, entry);
+    }
+
+    txHistory = txHistory.filter(t => t.id !== txId);
+    pendingRemoveTxId = null;
+    recalculateTotalAfterSeries();
+    saveHistory();
+    render();
+    renderHistory();
+  }
+});
+
+// Edit transaction form handlers
+editTxActionButtons.forEach(btn => {
+  btn.addEventListener("click", () => {
+    selectedEditTxAction = btn.dataset.editTxAction;
+    syncEditTxActionButtons();
+    editTxValidationEl.textContent = "";
+  });
+});
+
+editTxDenomGridEl.addEventListener("input", updateComputedEditTxPreview);
+
+clearEditTxDenomsBtn.addEventListener("click", () => {
+  editTxDenomGridEl.querySelectorAll(".edit-tx-denom-input").forEach(input => {
+    input.value = "";
+  });
+  updateComputedEditTxPreview();
+});
+
+cancelEditTxBtn.addEventListener("click", closeEditTransaction);
+
+editTxForm.addEventListener("submit", e => {
+  e.preventDefault();
+  if (!editingTxId) return;
+
+  const entry = txHistory.find(t => t.id === editingTxId);
+  if (!entry) {
+    closeEditTransaction();
+    return;
+  }
+
+  const nextNote = editTxNameInput.value.trim();
+  const targetAcc = accounts.find(a => a.id === entry.accountId)
+    || accounts.find(a => a.name === entry.accountName && a.type === entry.accountType);
+
+  if (entry.accountType === "cash") {
+    const nextCounts = getEditTxDenomCounts();
+    const nextAmount = sumDenominations(nextCounts);
+
+    if (nextAmount <= 0) {
+      editTxValidationEl.textContent = "Enter at least one bill or coin count above zero.";
+      return;
+    }
+
+    // Temporarily test on a clone of accounts to validate non-negative denominations
+    const trialAccounts = cloneAccounts(accounts);
+    const trialAcc = trialAccounts.find(a => a.id === entry.accountId)
+      || trialAccounts.find(a => a.name === entry.accountName && a.type === entry.accountType);
+
+    if (trialAcc) {
+      revertTxEffectOnAccount(trialAcc, entry);
+      if (selectedEditTxAction === "withdraw") {
+        trialAcc.denominations = trialAcc.denominations || {};
+        for (const d of DENOMINATIONS) {
+          const curQty = Math.max(0, Math.floor(Number(trialAcc.denominations[d.key]) || 0));
+          const wQty = Math.max(0, Math.floor(Number(nextCounts[d.key]) || 0));
+          if (wQty > curQty) {
+            editTxValidationEl.textContent = `Not enough ${d.label} in ${trialAcc.name} (have ${curQty}, tried ${wQty}).`;
+            return;
+          }
+        }
+      }
+    }
+
+    pushUndoSnapshot();
+    if (targetAcc) {
+      revertTxEffectOnAccount(targetAcc, entry);
+      applyTxEffectToAccount(targetAcc, selectedEditTxAction, nextAmount, nextCounts);
+    }
+
+    entry.action = selectedEditTxAction;
+    entry.note = nextNote;
+    entry.amount = Math.round(nextAmount * 100) / 100;
+    entry.denominations = nextCounts;
+  } else {
+    const nextAmount = Number(editTxAmountInput.value);
+    if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+      editTxValidationEl.textContent = "Please enter an amount greater than zero.";
+      return;
+    }
+
+    const trialAccounts = cloneAccounts(accounts);
+    const trialAcc = trialAccounts.find(a => a.id === entry.accountId)
+      || trialAccounts.find(a => a.name === entry.accountName && a.type === entry.accountType);
+
+    if (trialAcc) {
+      revertTxEffectOnAccount(trialAcc, entry);
+      const sign = selectedEditTxAction === "deposit" ? 1 : -1;
+      const afterBal = Math.round(((Number(trialAcc.balance) || 0) + sign * nextAmount) * 100) / 100;
+      if (afterBal < 0) {
+        editTxValidationEl.textContent = `Withdrawal exceeds ${trialAcc.name} balance (${formatPHP(trialAcc.balance)}).`;
+        return;
+      }
+    }
+
+    pushUndoSnapshot();
+    if (targetAcc) {
+      revertTxEffectOnAccount(targetAcc, entry);
+      applyTxEffectToAccount(targetAcc, selectedEditTxAction, nextAmount, null);
+    }
+
+    entry.action = selectedEditTxAction;
+    entry.note = nextNote;
+    entry.amount = Math.round(nextAmount * 100) / 100;
+    entry.denominations = null;
+  }
+
+  recalculateTotalAfterSeries();
+  saveHistory();
+  closeEditTransaction();
+  render();
+  renderHistory();
+});
+
+// Clear log with "Are you sure?" confirmation prompt
 clearHistoryBtn.addEventListener("click", () => {
+  if (txHistory.length === 0) return;
+  clearLogConfirmBar.classList.toggle("hidden");
+});
+
+cancelClearLogBtn.addEventListener("click", () => {
+  hideClearLogConfirm();
+});
+
+confirmClearLogBtn.addEventListener("click", () => {
+  if (txHistory.length === 0) {
+    hideClearLogConfirm();
+    return;
+  }
+  pushUndoSnapshot();
+  closeEditTransaction();
+  pendingRemoveTxId = null;
   txHistory = [];
   saveHistory();
+  hideClearLogConfirm();
   renderHistory();
+});
+
+// Chart timeframe switcher
+rangeButtons.forEach(btn => {
+  btn.addEventListener("click", () => {
+    rangeButtons.forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    selectedChartRange = btn.dataset.range;
+    renderChart();
+  });
 });
 
 // Export / Import / Reset All handlers
@@ -919,8 +1634,14 @@ importJsonInput.addEventListener("change", async () => {
     const imported = normalizeImportedAccounts(parsed);
     accounts = imported;
     txHistory = parsed && !Array.isArray(parsed) ? normalizeImportedHistory(parsed.transactions) : [];
-    saveHistory();
+    undoStack = [];
+    redoStack = [];
+    pendingRemoveTxId = null;
+    hideClearLogConfirm();
     closeEditAccount();
+    closeEditTransaction();
+    saveHistory();
+    syncUndoRedoButtons();
     setBackupMessage(`Imported ${accounts.length} account${accounts.length === 1 ? "" : "s"} from "${file.name}".`, true);
     render();
     renderHistory();
@@ -943,10 +1664,16 @@ resetAllBtn.addEventListener("click", () => {
   }
 
   resetConfirmState();
+  hideClearLogConfirm();
   closeEditAccount();
+  closeEditTransaction();
+  pendingRemoveTxId = null;
   accounts = [];
   txHistory = [];
+  undoStack = [];
+  redoStack = [];
   saveHistory();
+  syncUndoRedoButtons();
   txNameInput.value = "";
   txAmountInput.value = "";
   txDenomGridEl.querySelectorAll(".tx-denom-input").forEach(input => {
@@ -958,10 +1685,14 @@ resetAllBtn.addEventListener("click", () => {
   renderHistory();
 });
 
+window.addEventListener("resize", renderChart);
+
 buildDenomInputs();
 buildTxDenomInputs();
+buildEditTxDenomInputs();
 updateComputedCashPreview();
 updateComputedTxPreview();
 updateDate();
+syncUndoRedoButtons();
 render();
 renderHistory();
