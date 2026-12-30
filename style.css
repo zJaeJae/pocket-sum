@@ -819,7 +819,7 @@ main {
 .receipt-cols,
 .receipt-item-row {
   display: grid;
-  grid-template-columns: 1.45fr 0.65fr 1fr;
+  grid-template-columns: 1.4fr 0.75fr 1fr;
   gap: 8px;
   align-items: center;
 }
@@ -953,7 +953,7 @@ main {
   font-weight: 700;
 }
 
-/* Balance Trend Line Graph */
+/* Interactive Full-History Balance Trend Graph */
 .chart-card {
   background: #111115;
   border: 1px solid var(--border-strong);
@@ -973,45 +973,68 @@ main {
 
 .chart-title {
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 1.4px;
+  letter-spacing: 1.1px;
   color: var(--muted);
 }
 
-.chart-range-switch {
+.chart-controls {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-.range-btn {
+.chart-tool-btn {
   padding: 4px 8px;
   font-size: 0.62rem;
   font-weight: 700;
   border-radius: 3px;
   border: 1px solid var(--border);
   background: var(--bg-soft);
-  color: var(--muted);
+  color: var(--text);
   cursor: pointer;
   transition: all 0.15s;
 }
 
-.range-btn:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
+.chart-tool-btn:hover {
+  border-color: var(--accent-light);
+  color: var(--accent-light);
 }
 
-.range-btn.active {
+.chart-tool-btn.expand-btn {
+  background: rgba(101, 101, 201, 0.18);
+  border-color: rgba(146, 146, 240, 0.4);
+  color: var(--accent-light);
+}
+
+.chart-tool-btn.expand-btn:hover {
   background: var(--accent);
-  border-color: var(--accent-light);
   color: #ffffff;
 }
 
 .chart-canvas-wrap {
   position: relative;
   width: 100%;
-  height: 185px;
+  height: 210px;
+  border-radius: 3px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.chart-canvas-wrap.is-panning {
+  cursor: grabbing;
+}
+
+.chart-modal-body .chart-card {
+  margin-bottom: 0;
+  background: var(--bg-soft);
+}
+
+.chart-modal-body .chart-canvas-wrap {
+  height: min(56vh, 460px);
 }
 
 #txChartCanvas {
@@ -1030,14 +1053,94 @@ main {
   pointer-events: none;
 }
 
+.chart-tooltip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  background: rgba(23, 23, 27, 0.96);
+  border: 1px solid var(--accent-light);
+  border-radius: 4px;
+  padding: 7px 9px;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  line-height: 1.45;
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  max-width: 240px;
+}
+
 .chart-meta {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
   font-family: var(--mono);
   font-size: 0.6rem;
   color: var(--muted);
+}
+
+.chart-inspector {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.chart-inspector-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.chart-inspector-detail {
+  color: var(--muted);
+  font-size: 0.62rem;
+}
+
+/* Separate Graph Window Modal */
+.chart-window-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(10, 10, 12, 0.82);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.chart-window-dialog {
+  width: min(980px, 100%);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 22px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+}
+
+.chart-window-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.chart-window-topbar h3 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-top: 2px;
 }
 
 /* Transaction History Window */
@@ -1384,7 +1487,7 @@ main {
   }
   .receipt-cols,
   .receipt-item-row {
-    grid-template-columns: 1.25fr 0.6fr 1fr;
+    grid-template-columns: 1.25fr 0.65fr 1fr;
     font-size: 0.69rem;
   }
   .history-item {

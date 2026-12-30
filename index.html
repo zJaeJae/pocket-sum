@@ -345,25 +345,32 @@
             <p id="editTxValidation" class="validation" role="status" aria-live="polite"></p>
           </form>
 
-          <!-- Balance Line Graph -->
-          <div class="chart-card">
-            <div class="chart-header">
-              <span class="chart-title">BALANCE TREND</span>
-              <div class="chart-range-switch" role="group" aria-label="Chart timeframe">
-                <button type="button" class="range-btn active" data-range="daily">Daily</button>
-                <button type="button" class="range-btn" data-range="weekly">Weekly</button>
-                <button type="button" class="range-btn" data-range="monthly">Monthly</button>
-                <button type="button" class="range-btn" data-range="yearly">Yearly</button>
-                <button type="button" class="range-btn" data-range="lifetime">Lifetime</button>
+          <!-- Full-History Interactive Balance Trend Graph -->
+          <div id="chartMountSlot">
+            <div id="chartCard" class="chart-card">
+              <div class="chart-header">
+                <span class="chart-title">ALL TRANSACTIONS · DRAG TO PAN · SCROLL OR +/− TO ZOOM</span>
+                <div class="chart-controls">
+                  <button type="button" id="chartZoomInBtn" class="chart-tool-btn" title="Zoom in" aria-label="Zoom in">+</button>
+                  <button type="button" id="chartZoomOutBtn" class="chart-tool-btn" title="Zoom out" aria-label="Zoom out">−</button>
+                  <button type="button" id="chartResetViewBtn" class="chart-tool-btn" title="Reset zoom and pan">Reset</button>
+                  <button type="button" id="chartExpandBtn" class="chart-tool-btn expand-btn" title="Open in separate window" aria-label="Expand graph into its own window">⤢ Expand</button>
+                </div>
               </div>
-            </div>
-            <div class="chart-canvas-wrap">
-              <canvas id="txChartCanvas"></canvas>
-              <div id="txChartEmpty" class="chart-empty">No transactions in this range yet.</div>
-            </div>
-            <div class="chart-meta">
-              <span id="txChartLeftLabel">FIRST TX: —</span>
-              <span id="txChartRightLabel">LATEST: —</span>
+
+              <div id="chartCanvasWrap" class="chart-canvas-wrap">
+                <canvas id="txChartCanvas"></canvas>
+                <div id="txChartEmpty" class="chart-empty">No transactions logged yet.</div>
+                <div id="txChartTooltip" class="chart-tooltip hidden" role="status" aria-live="polite"></div>
+              </div>
+
+              <div class="chart-meta">
+                <span id="txChartLeftLabel">FIRST TX: —</span>
+                <span id="txChartSelectionLabel">CLICK OR DRAG POINT FOR DETAILS</span>
+                <span id="txChartRightLabel">LATEST: —</span>
+              </div>
+
+              <div id="txChartInspector" class="chart-inspector hidden" aria-live="polite"></div>
             </div>
           </div>
 
@@ -372,6 +379,20 @@
       </div>
     </section>
   </main>
+
+  <!-- Separate Expanded Graph Window Overlay -->
+  <div id="chartWindowModal" class="chart-window-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="chartWindowTitle">
+    <div class="chart-window-dialog">
+      <div class="chart-window-topbar">
+        <div>
+          <p class="section-kicker">POCKETSUM / GRAPH WINDOW</p>
+          <h3 id="chartWindowTitle">Transaction Balance Graph<span class="accent">.</span></h3>
+        </div>
+        <button type="button" id="closeChartWindowBtn" class="copy-btn backup-btn">Close Window (⤡)</button>
+      </div>
+      <div id="chartModalMount" class="chart-modal-body"></div>
+    </div>
+  </div>
 
   <footer class="footer">
     <span>POCKETSUM. / PERSONAL UTILITIES</span>

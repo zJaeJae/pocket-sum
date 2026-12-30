@@ -92,15 +92,26 @@ const clearEditTxDenomsBtn = document.getElementById("clearEditTxDenomsBtn");
 const computedEditTxTotalEl = document.getElementById("computedEditTxTotal");
 const editTxValidationEl = document.getElementById("editTxValidation");
 
+const chartMountSlot = document.getElementById("chartMountSlot");
+const chartModalMount = document.getElementById("chartModalMount");
+const chartCardEl = document.getElementById("chartCard");
+const chartCanvasWrap = document.getElementById("chartCanvasWrap");
 const txChartCanvas = document.getElementById("txChartCanvas");
 const txChartEmptyEl = document.getElementById("txChartEmpty");
+const txChartTooltipEl = document.getElementById("txChartTooltip");
 const txChartLeftLabel = document.getElementById("txChartLeftLabel");
+const txChartSelectionLabel = document.getElementById("txChartSelectionLabel");
 const txChartRightLabel = document.getElementById("txChartRightLabel");
-const rangeButtons = document.querySelectorAll(".range-btn[data-range]");
+const txChartInspectorEl = document.getElementById("txChartInspector");
+const chartZoomInBtn = document.getElementById("chartZoomInBtn");
+const chartZoomOutBtn = document.getElementById("chartZoomOutBtn");
+const chartResetViewBtn = document.getElementById("chartResetViewBtn");
+const chartExpandBtn = document.getElementById("chartExpandBtn");
+const chartWindowModal = document.getElementById("chartWindowModal");
+const closeChartWindowBtn = document.getElementById("closeChartWindowBtn");
 
 let selectedType = "cash";
 let selectedTxAction = "deposit";
-let selectedChartRange = "daily";
 let editingAccountId = null;
 let selectedEditType = "cash";
 let editingTxId = null;
@@ -109,6 +120,17 @@ let pendingRemoveTxId = null;
 let isConfirmingReset = false;
 let resetConfirmTimer = null;
 let draggedAccountId = null;
+
+// Graph zoom/pan & point inspection state (shows all transactions by default)
+let chartZoom = 1; // 1 = full view, >1 = zoomed in
+let chartCenter = 0.5; // normalized center [0..1] across chronological points
+let isPanningChart = false;
+let panStartX = 0;
+let panStartCenter = 0.5;
+let didDragChart = false;
+let selectedPointId = null;
+let renderedPointCoords = [];
+let isChartExpandedWindow = false;
 
 // Undo / Redo stacks for transaction history operations
 let undoStack = [];
@@ -238,6 +260,14 @@ function formatDenomSummary(counts) {
     })
     .filter(Boolean)
     .join(", ");
+}
+
+function getDenomReceiptLabel(denom, qty) {
+  const isBill = denom.value >= 50;
+  if (isBill) {
+    return `${denom.label} ${qty === 1 ? "bill" : "bills"} × ${qty}`;
+  }
+  return `${denom.label} ${qty === 1 ? "coin" : "coins"} × ${qty}`;
 }
 
 function getSpendableTotal() {
@@ -595,13 +625,26 @@ function formatTxTimestamp(isoStr) {
   });
 }
 
+function formatFullTxDate(isoStr) {
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return "—";
+  return dt.toLocaleString("en-PH", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  });
+}
+
 function formatShortDate(isoStr) {
   const dt = new Date(isoStr);
   if (Number.isNaN(dt.getTime())) return "—";
   return dt.toLocaleDateString("en-PH", { month: "short", day: "2-digit" });
 }
 
-// Compute running balance series sorted chronologically (oldest → newest)
+// Compute running balance series sorted chronologically (oldest -> newest)
 function getChronologicalPoints() {
   const asc = [...txHistory]
     .filter(e => !Number.isNaN(new Date(e.timestamp).getTime()))
@@ -614,11 +657,11 @@ function getChronologicalPoints() {
   for (let i = asc.length - 1; i >= 0; i--) {
     const e = asc[i];
     if (e.totalAfter !== null && Number.isFinite(e.totalAfter)) {
-      points[i] = { ...e, value: e.totalAfter, date: new Date(e.timestamp) };
+      points[i] = { ...e, value: e.totalAfter, date: new Date(e.timestamp), globalIndex: i };
       const delta = e.action === "deposit" ? e.amount : -e.amount;
       fallbackRunning = e.totalAfter - delta;
     } else {
-      points[i] = { ...e, value: Math.round(fallbackRunning * 100) / 100, date: new Date(e.timestamp) };
+      points[i] = { ...e, value: Math.round(fallbackRunning * 100) / 100, date: new Date(e.timestamp), globalIndex: i };
       const delta = e.action === "deposit" ? e.amount : -e.amount;
       fallbackRunning -= delta;
     }
@@ -626,74 +669,51 @@ function getChronologicalPoints() {
   return points;
 }
 
-function isSameDay(a, b) {
-  return a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
+function clampChartView(totalCount) {
+  chartZoom = Math.max(1, Math.min(12, chartZoom));
+  if (totalCount <= 1 || chartZoom <= 1) {
+    chartZoom = 1;
+    chartCenter = 0.5;
+    return;
+  }
+  const halfSpan = 0.5 / chartZoom;
+  chartCenter = Math.max(halfSpan, Math.min(1 - halfSpan, chartCenter));
 }
 
-function getWeekStart(d) {
-  const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  copy.setDate(copy.getDate() - copy.getDay());
-  return copy;
-}
-
-function getRangeOpacityAndFilter(points, range) {
-  const now = new Date();
-  if (range === "lifetime") {
-    return points.map(p => ({ ...p, opacity: 1 }));
+function renderInspector(point) {
+  if (!txChartInspectorEl) return;
+  if (!point) {
+    txChartInspectorEl.classList.add("hidden");
+    txChartInspectorEl.innerHTML = "";
+    if (txChartSelectionLabel) {
+      txChartSelectionLabel.textContent = "CLICK OR DRAG POINT FOR DETAILS";
+    }
+    return;
   }
 
-  let windowPoints = [];
-  if (range === "daily") {
-    const weekStart = getWeekStart(now);
-    const weekEnd = new Date(weekStart);
-    weekEnd.setDate(weekEnd.getDate() + 7);
-    windowPoints = points.filter(p => p.date >= weekStart && p.date < weekEnd);
-    const maxTime = windowPoints.length ? windowPoints[windowPoints.length - 1].date : now;
-    return windowPoints.map(p => {
-      if (isSameDay(p.date, now) || isSameDay(p.date, maxTime)) {
-        return { ...p, opacity: 1 };
-      }
-      const daysDiff = Math.max(0, (maxTime - p.date) / 86400000);
-      return { ...p, opacity: Math.max(0.22, 0.72 - daysDiff * 0.08) };
-    });
+  const isDeposit = point.action === "deposit";
+  const sign = isDeposit ? "+" : "−";
+  const denomText = point.accountType === "cash" ? formatDenomSummary(point.denominations) : "";
+
+  if (txChartSelectionLabel) {
+    txChartSelectionLabel.textContent = `SELECTED: ${point.accountName} (${sign}${formatPHP(point.amount)})`;
   }
 
-  if (range === "weekly") {
-    windowPoints = points.filter(p =>
-      p.date.getFullYear() === now.getFullYear() &&
-      p.date.getMonth() === now.getMonth()
-    );
-    const latestWeek = windowPoints.length ? getWeekStart(windowPoints[windowPoints.length - 1].date).getTime() : getWeekStart(now).getTime();
-    return windowPoints.map(p => {
-      const wStart = getWeekStart(p.date).getTime();
-      if (wStart === latestWeek) return { ...p, opacity: 1 };
-      const weeksDiff = Math.max(1, Math.round((latestWeek - wStart) / (7 * 86400000)));
-      return { ...p, opacity: Math.max(0.22, 0.75 - weeksDiff * 0.14) };
-    });
-  }
-
-  if (range === "monthly") {
-    windowPoints = points.filter(p => p.date.getFullYear() === now.getFullYear());
-    const latestMonth = windowPoints.length ? windowPoints[windowPoints.length - 1].date.getMonth() : now.getMonth();
-    return windowPoints.map(p => {
-      if (p.date.getMonth() === latestMonth) return { ...p, opacity: 1 };
-      const mDiff = Math.max(1, latestMonth - p.date.getMonth());
-      return { ...p, opacity: Math.max(0.22, 0.78 - mDiff * 0.06) };
-    });
-  }
-
-  if (range === "yearly") {
-    const latestYear = points.length ? points[points.length - 1].date.getFullYear() : now.getFullYear();
-    return points.map(p => {
-      if (p.date.getFullYear() === latestYear) return { ...p, opacity: 1 };
-      const yDiff = Math.max(1, latestYear - p.date.getFullYear());
-      return { ...p, opacity: Math.max(0.2, 0.75 - yDiff * 0.15) };
-    });
-  }
-
-  return points.map(p => ({ ...p, opacity: 1 }));
+  txChartInspectorEl.classList.remove("hidden");
+  txChartInspectorEl.innerHTML = `
+    <div class="chart-inspector-top">
+      <span>
+        <strong style="color:${isDeposit ? "var(--success)" : "var(--error)"}">${isDeposit ? "DEPOSIT" : "WITHDRAWAL"} ${sign}${formatPHP(point.amount)}</strong>
+        · Wallet: <strong>${escapeHtml(point.accountName)}</strong> (${escapeHtml(point.accountType.toUpperCase())})
+      </span>
+      <span>Balance: <strong>${formatPHP(point.value)}</strong></span>
+    </div>
+    <div class="chart-inspector-detail">
+      Date: ${escapeHtml(formatFullTxDate(point.timestamp))}
+      ${point.note ? ` · Note: "${escapeHtml(point.note)}"` : ""}
+      ${denomText ? ` · Breakdown: ${escapeHtml(denomText)}` : ""}
+    </div>
+  `;
 }
 
 function renderChart() {
@@ -701,7 +721,7 @@ function renderChart() {
   const rect = txChartCanvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   const width = Math.max(240, rect.width || 400);
-  const height = Math.max(140, rect.height || 185);
+  const height = Math.max(150, rect.height || 210);
   txChartCanvas.width = Math.round(width * dpr);
   txChartCanvas.height = Math.round(height * dpr);
 
@@ -709,45 +729,64 @@ function renderChart() {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, width, height);
 
+  renderedPointCoords = [];
   const allPoints = getChronologicalPoints();
-  const series = getRangeOpacityAndFilter(allPoints, selectedChartRange);
 
-  if (series.length === 0) {
+  if (allPoints.length === 0) {
     txChartEmptyEl.classList.remove("hidden");
     txChartLeftLabel.textContent = "FIRST TX: —";
     txChartRightLabel.textContent = "LATEST: —";
+    renderInspector(null);
     return;
   }
 
   txChartEmptyEl.classList.add("hidden");
-  txChartLeftLabel.textContent = `FIRST TX: ${formatShortDate(series[0].timestamp)} (${formatPHP(series[0].value)})`;
-  txChartRightLabel.textContent = `LATEST: ${formatShortDate(series[series.length - 1].timestamp)} (${formatPHP(series[series.length - 1].value)})`;
+  clampChartView(allPoints.length);
 
-  const padLeft = 10;
-  const padRight = 10;
-  const padTop = 18;
-  const padBottom = 18;
+  const span = 1 / chartZoom;
+  const startNorm = allPoints.length === 1 ? 0 : Math.max(0, Math.min(1 - span, chartCenter - span / 2));
+  const endNorm = allPoints.length === 1 ? 1 : startNorm + span;
+
+  const visiblePoints = allPoints.length === 1
+    ? allPoints.map(p => ({ ...p, normX: 0.5 }))
+    : allPoints
+        .map((p, idx) => ({ ...p, normX: idx / (allPoints.length - 1) }))
+        .filter(p => p.normX >= startNorm - 0.02 && p.normX <= endNorm + 0.02);
+
+  const firstVis = visiblePoints[0] || allPoints[0];
+  const lastVis = visiblePoints[visiblePoints.length - 1] || allPoints[allPoints.length - 1];
+
+  txChartLeftLabel.textContent = `START: ${formatShortDate(firstVis.timestamp)} (${formatPHP(firstVis.value)})`;
+  txChartRightLabel.textContent = `END: ${formatShortDate(lastVis.timestamp)} (${formatPHP(lastVis.value)}) · ${Math.round(chartZoom * 100)}%`;
+
+  const padLeft = 12;
+  const padRight = 12;
+  const padTop = 20;
+  const padBottom = 20;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const vals = series.map(p => p.value);
+  const vals = visiblePoints.map(p => p.value);
   let minVal = Math.min(...vals);
   let maxVal = Math.max(...vals);
   if (minVal === maxVal) {
     minVal = Math.max(0, minVal - 100);
     maxVal = maxVal + 100;
   } else {
-    const buffer = (maxVal - minVal) * 0.1;
+    const buffer = (maxVal - minVal) * 0.12;
     minVal = Math.max(0, minVal - buffer);
     maxVal = maxVal + buffer;
   }
 
-  const getX = idx => series.length === 1
-    ? padLeft + plotW / 2
-    : padLeft + (idx / (series.length - 1)) * plotW;
+  const getXFromNorm = normX => {
+    if (allPoints.length === 1) return padLeft + plotW / 2;
+    const rel = (normX - startNorm) / Math.max(0.0001, endNorm - startNorm);
+    return padLeft + rel * plotW;
+  };
 
   const getY = val => padTop + plotH - ((val - minVal) / (maxVal - minVal)) * plotH;
 
+  // Horizontal reference gridlines
   ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
   ctx.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
@@ -758,41 +797,105 @@ function renderChart() {
     ctx.stroke();
   }
 
-  ctx.fillStyle = "rgba(162, 162, 173, 0.75)";
+  // Min / max value labels
+  ctx.fillStyle = "rgba(162, 162, 173, 0.78)";
   ctx.font = '10px "JetBrains Mono", monospace';
   ctx.textAlign = "left";
-  ctx.fillText(formatPHP(maxVal), padLeft + 2, padTop - 5);
-  ctx.fillText(formatPHP(minVal), padLeft + 2, height - 4);
+  ctx.fillText(formatPHP(maxVal), padLeft + 2, padTop - 6);
+  ctx.fillText(formatPHP(minVal), padLeft + 2, height - 5);
 
+  // Trend line segments across visible points
   ctx.lineWidth = 2.2;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
-  for (let i = 0; i < series.length - 1; i++) {
-    const p1 = series[i];
-    const p2 = series[i + 1];
-    const segOpacity = Math.max(0.2, Math.min(1, p2.opacity));
+  for (let i = 0; i < visiblePoints.length - 1; i++) {
+    const p1 = visiblePoints[i];
+    const p2 = visiblePoints[i + 1];
     const isUp = p2.value >= p1.value;
-    ctx.strokeStyle = isUp
-      ? `rgba(126, 226, 184, ${segOpacity})`
-      : `rgba(255, 123, 138, ${segOpacity})`;
+    ctx.strokeStyle = isUp ? "rgba(126, 226, 184, 0.92)" : "rgba(255, 123, 138, 0.92)";
     ctx.beginPath();
-    ctx.moveTo(getX(i), getY(p1.value));
-    ctx.lineTo(getX(i + 1), getY(p2.value));
+    ctx.moveTo(getXFromNorm(p1.normX), getY(p1.value));
+    ctx.lineTo(getXFromNorm(p2.normX), getY(p2.value));
     ctx.stroke();
   }
 
-  series.forEach((p, idx) => {
-    const x = getX(idx);
+  // Point markers & hit targets
+  visiblePoints.forEach(p => {
+    const x = getXFromNorm(p.normX);
     const y = getY(p.value);
+    const isSelected = selectedPointId === p.id;
     const isDeposit = p.action === "deposit";
-    ctx.fillStyle = isDeposit
-      ? `rgba(126, 226, 184, ${p.opacity})`
-      : `rgba(255, 123, 138, ${p.opacity})`;
+
+    if (isSelected) {
+      ctx.strokeStyle = "rgba(146, 146, 240, 0.85)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = isDeposit ? "#7ee2b8" : "#ff7b8a";
     ctx.beginPath();
-    ctx.arc(x, y, idx === series.length - 1 ? 4.5 : 3.2, 0, Math.PI * 2);
+    ctx.arc(x, y, isSelected ? 5 : 3.6, 0, Math.PI * 2);
     ctx.fill();
+
+    renderedPointCoords.push({ point: p, x, y });
   });
+
+  if (selectedPointId) {
+    const activePoint = allPoints.find(p => p.id === selectedPointId) || null;
+    renderInspector(activePoint);
+  }
+}
+
+function findClosestPoint(clientX, clientY) {
+  if (!txChartCanvas || renderedPointCoords.length === 0) return null;
+  const rect = txChartCanvas.getBoundingClientRect();
+  const px = clientX - rect.left;
+  const py = clientY - rect.top;
+
+  let best = null;
+  let bestDist = 18; // px hit radius
+  for (const item of renderedPointCoords) {
+    const dx = item.x - px;
+    const dy = item.y - py;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = item;
+    }
+  }
+  return best;
+}
+
+function showPointTooltip(hit) {
+  if (!txChartTooltipEl || !chartCanvasWrap) return;
+  if (!hit) {
+    txChartTooltipEl.classList.add("hidden");
+    return;
+  }
+
+  const p = hit.point;
+  const sign = p.action === "deposit" ? "+" : "−";
+  const denomText = p.accountType === "cash" ? formatDenomSummary(p.denominations) : "";
+
+  txChartTooltipEl.innerHTML = `
+    <div><strong>${p.action === "deposit" ? "DEPOSIT" : "WITHDRAWAL"} ${sign}${formatPHP(p.amount)}</strong> · ${escapeHtml(p.accountName)} (${escapeHtml(p.accountType)})</div>
+    <div>Balance: <strong>${formatPHP(p.value)}</strong> · ${escapeHtml(formatTxTimestamp(p.timestamp))}</div>
+    ${p.note ? `<div style="color:var(--accent-light)">Note: ${escapeHtml(p.note)}</div>` : ""}
+    ${denomText ? `<div style="color:var(--muted)">${escapeHtml(denomText)}</div>` : ""}
+  `;
+  txChartTooltipEl.classList.remove("hidden");
+
+  const wrapRect = chartCanvasWrap.getBoundingClientRect();
+  const tipW = txChartTooltipEl.offsetWidth || 180;
+  const tipH = txChartTooltipEl.offsetHeight || 56;
+  const left = Math.max(8, Math.min(wrapRect.width - tipW - 8, hit.x - tipW / 2));
+  const top = hit.y - tipH - 10 < 8 ? Math.min(wrapRect.height - tipH - 8, hit.y + 12) : hit.y - tipH - 10;
+
+  txChartTooltipEl.style.left = `${left}px`;
+  txChartTooltipEl.style.top = `${top}px`;
 }
 
 function renderHistory() {
@@ -801,6 +904,7 @@ function renderHistory() {
 
   if (txHistory.length === 0) {
     txHistoryListEl.innerHTML = `<div class="empty-state">No deposits or withdrawals logged yet. Use Quick Adjust above to record one.</div>`;
+    selectedPointId = null;
     renderChart();
     return;
   }
@@ -962,15 +1066,19 @@ function render() {
         </div>
       `);
 
+      // List each bill/bills or coin/coins denomination on cash accounts
       if (acc.type === "cash" && acc.denominations) {
         DENOMINATIONS.forEach(d => {
           const qty = Math.max(0, Math.floor(Number(acc.denominations[d.key]) || 0));
           if (qty > 0) {
             const lineTotal = (qty * Math.round(d.value * 100)) / 100;
+            const kindTag = d.value >= 50
+              ? (qty === 1 ? "bill" : "bills")
+              : (qty === 1 ? "coin" : "coins");
             rowsHtml.push(`
               <div class="receipt-item-row denom-line ${countsInTotal ? "" : "excluded"}">
-                <span>${d.label} × ${qty}</span>
-                <span class="receipt-item-type">${acc.type}</span>
+                <span>${getDenomReceiptLabel(d, qty)}</span>
+                <span class="receipt-item-type">${kindTag}</span>
                 <span class="right">${formatPHP(lineTotal)}</span>
               </div>
             `);
@@ -1431,6 +1539,7 @@ txHistoryListEl.addEventListener("click", e => {
   } else if (txAction === "confirm-remove") {
     pushUndoSnapshot();
     if (editingTxId === txId) closeEditTransaction();
+    if (selectedPointId === txId) selectedPointId = null;
 
     const targetAcc = accounts.find(a => a.id === entry.accountId)
       || accounts.find(a => a.name === entry.accountName && a.type === entry.accountType);
@@ -1491,7 +1600,6 @@ editTxForm.addEventListener("submit", e => {
       return;
     }
 
-    // Temporarily test on a clone of accounts to validate non-negative denominations
     const trialAccounts = cloneAccounts(accounts);
     const trialAcc = trialAccounts.find(a => a.id === entry.accountId)
       || trialAccounts.find(a => a.name === entry.accountName && a.type === entry.accountType);
@@ -1579,20 +1687,128 @@ confirmClearLogBtn.addEventListener("click", () => {
   pushUndoSnapshot();
   closeEditTransaction();
   pendingRemoveTxId = null;
+  selectedPointId = null;
   txHistory = [];
   saveHistory();
   hideClearLogConfirm();
   renderHistory();
 });
 
-// Chart timeframe switcher
-rangeButtons.forEach(btn => {
-  btn.addEventListener("click", () => {
-    rangeButtons.forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    selectedChartRange = btn.dataset.range;
-    renderChart();
-  });
+// Graph zoom, pan, hover tooltip, point click, and separate-window expand
+chartZoomInBtn.addEventListener("click", () => {
+  chartZoom = Math.min(12, Number((chartZoom * 1.35).toFixed(2)));
+  renderChart();
+});
+
+chartZoomOutBtn.addEventListener("click", () => {
+  chartZoom = Math.max(1, Number((chartZoom / 1.35).toFixed(2)));
+  renderChart();
+});
+
+chartResetViewBtn.addEventListener("click", () => {
+  chartZoom = 1;
+  chartCenter = 0.5;
+  selectedPointId = null;
+  showPointTooltip(null);
+  renderChart();
+});
+
+function setExpandedGraphWindow(expand) {
+  isChartExpandedWindow = expand;
+  if (expand) {
+    chartModalMount.appendChild(chartCardEl);
+    chartWindowModal.classList.remove("hidden");
+    chartExpandBtn.textContent = "⤡ Dock";
+    chartExpandBtn.title = "Dock graph back into panel";
+  } else {
+    chartMountSlot.appendChild(chartCardEl);
+    chartWindowModal.classList.add("hidden");
+    chartExpandBtn.textContent = "⤢ Expand";
+    chartExpandBtn.title = "Open in separate window";
+  }
+  requestAnimationFrame(renderChart);
+}
+
+chartExpandBtn.addEventListener("click", () => {
+  setExpandedGraphWindow(!isChartExpandedWindow);
+});
+
+closeChartWindowBtn.addEventListener("click", () => {
+  setExpandedGraphWindow(false);
+});
+
+chartWindowModal.addEventListener("click", e => {
+  if (e.target === chartWindowModal) {
+    setExpandedGraphWindow(false);
+  }
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && isChartExpandedWindow) {
+    setExpandedGraphWindow(false);
+  }
+});
+
+txChartCanvas.addEventListener("wheel", e => {
+  if (getChronologicalPoints().length === 0) return;
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+  chartZoom = Math.max(1, Math.min(12, Number((chartZoom * factor).toFixed(2))));
+  renderChart();
+}, { passive: false });
+
+txChartCanvas.addEventListener("pointerdown", e => {
+  if (getChronologicalPoints().length === 0) return;
+  isPanningChart = true;
+  didDragChart = false;
+  panStartX = e.clientX;
+  panStartCenter = chartCenter;
+  chartCanvasWrap.classList.add("is-panning");
+  txChartCanvas.setPointerCapture(e.pointerId);
+});
+
+txChartCanvas.addEventListener("pointermove", e => {
+  if (isPanningChart) {
+    const dx = e.clientX - panStartX;
+    if (Math.abs(dx) > 3) {
+      didDragChart = true;
+      showPointTooltip(null);
+    }
+    if (chartZoom > 1) {
+      const plotW = Math.max(100, txChartCanvas.getBoundingClientRect().width - 24);
+      const normDelta = -(dx / plotW) / chartZoom;
+      chartCenter = panStartCenter + normDelta;
+      renderChart();
+    }
+    return;
+  }
+
+  const hit = findClosestPoint(e.clientX, e.clientY);
+  showPointTooltip(hit);
+});
+
+function finishChartPointer(e) {
+  if (!isPanningChart) return;
+  isPanningChart = false;
+  chartCanvasWrap.classList.remove("is-panning");
+  if (txChartCanvas.hasPointerCapture(e.pointerId)) {
+    txChartCanvas.releasePointerCapture(e.pointerId);
+  }
+
+  if (!didDragChart) {
+    const hit = findClosestPoint(e.clientX, e.clientY);
+    if (hit) {
+      selectedPointId = selectedPointId === hit.point.id ? null : hit.point.id;
+      showPointTooltip(hit);
+      renderChart();
+    }
+  }
+}
+
+txChartCanvas.addEventListener("pointerup", finishChartPointer);
+txChartCanvas.addEventListener("pointercancel", finishChartPointer);
+txChartCanvas.addEventListener("pointerleave", () => {
+  if (!isPanningChart) showPointTooltip(null);
 });
 
 // Export / Import / Reset All handlers
@@ -1637,9 +1853,13 @@ importJsonInput.addEventListener("change", async () => {
     undoStack = [];
     redoStack = [];
     pendingRemoveTxId = null;
+    selectedPointId = null;
+    chartZoom = 1;
+    chartCenter = 0.5;
     hideClearLogConfirm();
     closeEditAccount();
     closeEditTransaction();
+    recalculateTotalAfterSeries();
     saveHistory();
     syncUndoRedoButtons();
     setBackupMessage(`Imported ${accounts.length} account${accounts.length === 1 ? "" : "s"} from "${file.name}".`, true);
@@ -1668,6 +1888,9 @@ resetAllBtn.addEventListener("click", () => {
   closeEditAccount();
   closeEditTransaction();
   pendingRemoveTxId = null;
+  selectedPointId = null;
+  chartZoom = 1;
+  chartCenter = 0.5;
   accounts = [];
   txHistory = [];
   undoStack = [];
